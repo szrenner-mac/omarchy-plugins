@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "1",
+  "id": "example.string-schema",
+  "name": "String schema",
+  "version": "0.0.0",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Widget.qml" }
+}

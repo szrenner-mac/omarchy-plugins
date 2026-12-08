@@ -1,0 +1,31 @@
+name: Feature request
+description: A plugin or installer change that still uses an Omarchy extension point
+title: "[feature] "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want
+    validations:
+      required: true
+  - type: dropdown
+    id: mechanism
+    attributes:
+      label: Omarchy mechanism
+      description: Which existing Omarchy extension point this would use.
+      options:
+        - Shell plugin (manifest.json)
+        - Hook (~/.config/omarchy/hooks)
+        - Menu extension (omarchy-menu.jsonc)
+        - Theme (~/.config/omarchy/themes)
+        - Dotfile override (~/.config/hypr or shell.json)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Upstream docs, similar plugins, or why a new mechanism would be required.

@@ -1,0 +1,39 @@
+name: Bug report
+description: Installer or plugin behavior that does not match the README
+title: "[bug] "
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, and what the command or plugin did.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: omarchy
+    attributes:
+      label: Omarchy version
+      description: Output of `omarchy version`, or "not installed" if you only ran the installer.
+      placeholder: 4.0.0.alpha
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin
+      description: Directory name, such as bar-label. Leave blank for an installer-only bug.
+      placeholder: bar-label
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: Paste the command and its output. Remove anything private first.
+      render: text

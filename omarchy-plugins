@@ -1,0 +1,503 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Install and remove shell plugins from this collection.
+#
+# Omarchy's own installer (omarchy plugin add) clones one git repository whose
+# manifest.json sits at the repository root. This collection holds several
+# plugins, so it copies one plugins/<name>/ directory into
+# ~/.config/omarchy/plugins/<manifest id>/, which is the directory the shell
+# scans. It does not execute plugin code and it does not ask for another
+# user's privileges.
+
+set -euo pipefail
+
+SCRIPT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/validate-plugin.sh
+source "$SCRIPT_ROOT/lib/validate-plugin.sh"
+
+COLLECTION_ROOT=${OMARCHY_PLUGINS_ROOT:-$SCRIPT_ROOT}
+ASSUME_YES=0
+RECEIPT_NAME=.omarchy-plugins-receipt.json
+PLACEHOLDER_PREFIX=change.me.
+STAGE_DIR=""
+
+fail() {
+  echo "omarchy-plugins: $*" >&2
+  exit 1
+}
+
+cleanup_stage() {
+  if [[ -n ${STAGE_DIR} && -d ${STAGE_DIR} ]]; then
+    rm -rf -- "$STAGE_DIR"
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-plugins <command> [options]
+
+Commands:
+  list
+      List plugins in this collection (directory name, manifest id, kinds).
+
+  validate <name-or-path>
+      Check a collection plugin, or a plugin directory, against the Omarchy
+      shell-plugin manifest rules.
+
+  install <name> [--enable] [--replace] [--yes]
+      Copy plugins/<name> into ~/.config/omarchy/plugins/<id>/.
+      Refuses to replace a directory this installer did not write unless
+      --replace is given. --enable asks a running Omarchy shell to enable
+      the plugin after the copy. Without --yes, install and remove refuse
+      to change anything when stdin or stdout is not a terminal.
+
+  remove <name> [--yes]
+      Move an installed copy this installer wrote to a timestamped backup.
+      uninstall is an alias. A second remove, when nothing is installed, succeeds.
+
+  help
+      Show this text.
+
+The installer never executes plugin code. Enabling a plugin runs it inside
+omarchy-shell, unsandboxed, with the same reach as your user account.
+EOF
+}
+
+require_tools() {
+  local tool
+  for tool in jq tar sha256sum find mktemp; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
+  done
+}
+
+refuse_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    fail "refusing to run as root; plugins install into the invoking user's config directory"
+  fi
+}
+
+config_dir() {
+  if [[ -n ${OMARCHY_CONFIG_DIR:-} ]]; then
+    printf '%s\n' "$OMARCHY_CONFIG_DIR"
+    return
+  fi
+  if [[ -z ${HOME:-} ]]; then
+    fail "HOME is not set"
+  fi
+  printf '%s\n' "$HOME/.config/omarchy"
+}
+
+plugins_dir() {
+  printf '%s\n' "$(config_dir)/plugins"
+}
+
+confirm() {
+  local prompt=$1
+  local reply
+  if (( ASSUME_YES )); then
+    return 0
+  fi
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    fail "refusing to continue without confirmation; pass --yes"
+  fi
+  read -r -p "$prompt [y/N] " reply || fail "confirmation aborted"
+  case $reply in
+    y | Y | yes | YES) return 0 ;;
+    *) fail "aborted" ;;
+  esac
+}
+
+collection_plugin_dir() {
+  local name=$1
+  if [[ ! $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || $name == *..* || $name == .* ]]; then
+    fail "invalid plugin name '$name'"
+  fi
+  local dir=$COLLECTION_ROOT/plugins/$name
+  if [[ ! -d $dir ]]; then
+    fail "no collection plugin named '$name' (looked in $dir)"
+  fi
+  printf '%s\n' "$dir"
+}
+
+resolve_validate_target() {
+  local arg=$1
+  if [[ -d $arg ]]; then
+    printf '%s\n' "$arg"
+    return
+  fi
+  collection_plugin_dir "$arg"
+}
+
+tree_hash() {
+  local dir=$1
+  (
+    cd "$dir" || exit 1
+    # LC_ALL=C keeps the hash stable across machines.
+    LC_ALL=C find . -type f ! -path "./$RECEIPT_NAME" -print0 \
+      | LC_ALL=C sort -z \
+      | xargs -0 -r sha256sum \
+      | sha256sum \
+      | awk 'NR == 1 { print $1 }'
+  )
+}
+
+manifest_id() {
+  jq -r '.id // ""' "$1/manifest.json"
+}
+
+next_backup_path() {
+  local base=$1
+  local path=$base
+  local n=1
+  while [[ -e $path ]]; do
+    path="${base}-${n}"
+    n=$((n + 1))
+  done
+  printf '%s\n' "$path"
+}
+
+copy_tree() {
+  local src=$1 dest=$2
+  mkdir -p -- "$dest"
+  tar -C "$src" --exclude="$RECEIPT_NAME" -cf - . | tar -C "$dest" -xf -
+}
+
+write_receipt() {
+  local dest=$1 name=$2 id=$3 hash=$4
+  jq -n \
+    --arg installer "omarchy-plugins" \
+    --arg collectionPlugin "$name" \
+    --arg id "$id" \
+    --arg sourceHash "$hash" \
+    --arg installedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{
+      installer: $installer,
+      collectionPlugin: $collectionPlugin,
+      id: $id,
+      sourceHash: $sourceHash,
+      installedAt: $installedAt
+    }' >"$dest/$RECEIPT_NAME"
+}
+
+receipt_field() {
+  local file=$1 field=$2
+  [[ -f $file ]] || return 1
+  jq -r --arg field "$field" '.[$field] // empty' "$file"
+}
+
+backup_shell_json() {
+  local file
+  file="$(config_dir)/shell.json"
+  if [[ ! -f $file ]]; then
+    return 0
+  fi
+  local backup
+  backup=$(next_backup_path "${file}.bak.$(date -u +%Y%m%dT%H%M%SZ)")
+  cp -a -- "$file" "$backup"
+  echo "Backed up shell.json to $backup"
+}
+
+try_rescan() {
+  if ! command -v omarchy-shell >/dev/null 2>&1; then
+    echo "omarchy-shell is not on PATH. Restart the shell, or run: omarchy-shell shell rescanPlugins" >&2
+    return 1
+  fi
+  if omarchy-shell shell rescanPlugins >/dev/null 2>&1; then
+    echo "Asked omarchy-shell to rescan plugins."
+    return 0
+  fi
+  echo "Could not rescan plugins. Restart the shell, or run: omarchy-shell shell rescanPlugins" >&2
+  return 1
+}
+
+try_disable() {
+  local id=$1
+  local result
+  if ! command -v omarchy-shell >/dev/null 2>&1; then
+    echo "omarchy-shell is not on PATH. If $id is enabled, run: omarchy plugin disable $id" >&2
+    return 0
+  fi
+  if result=$(omarchy-shell shell setPluginEnabled "$id" false 2>&1); then
+    case $result in
+      ok) echo "Disabled $id in the running shell." ;;
+      unknown) echo "Shell reported $id was not enabled." ;;
+      *) echo "Shell disable returned: $result" >&2 ;;
+    esac
+  else
+    echo "Could not disable $id. If it is still on the bar, run: omarchy plugin disable $id" >&2
+  fi
+}
+
+cmd_list() {
+  (($# == 0)) || fail "list does not take arguments"
+  local found=0 dir name id kinds description
+  local plugins=$COLLECTION_ROOT/plugins
+  [[ -d $plugins ]] || fail "plugins directory not found: $plugins"
+  for dir in "$plugins"/*; do
+    [[ -d $dir && -f $dir/manifest.json ]] || continue
+    found=1
+    name=$(basename -- "$dir")
+    id=$(jq -r '.id // ""' "$dir/manifest.json")
+    kinds=$(jq -r '(.kinds // []) | join(",")' "$dir/manifest.json")
+    description=$(jq -r '.description // ""' "$dir/manifest.json")
+    printf '%s\t%s\t%s\t%s\n' "$name" "$id" "$kinds" "$description"
+  done
+  if (( found == 0 )); then
+    echo "No plugins found in $plugins" >&2
+    return 1
+  fi
+}
+
+cmd_validate() {
+  (($# == 1)) || fail "usage: omarchy-plugins validate <name-or-path>"
+  local target
+  target=$(resolve_validate_target "$1")
+  validate_plugin_dir "$target"
+  echo "Valid: $target"
+}
+
+cmd_install() {
+  local name="" replace=0 enable_after=0
+  ASSUME_YES=0
+  while (($#)); do
+    case $1 in
+      --yes | -y)
+        ASSUME_YES=1
+        shift
+        ;;
+      --replace)
+        replace=1
+        shift
+        ;;
+      --enable)
+        enable_after=1
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      -*)
+        fail "unknown install option: $1"
+        ;;
+      *)
+        [[ -z $name ]] || fail "unexpected argument: $1"
+        name=$1
+        shift
+        ;;
+    esac
+  done
+  (($# == 0)) || fail "unexpected argument: $1"
+  [[ -n $name ]] || fail "usage: omarchy-plugins install <name> [--enable] [--replace] [--yes]"
+
+  local src id hash dest_root target receipt stage backup
+  src=$(collection_plugin_dir "$name")
+  validate_plugin_dir "$src"
+  id=$(manifest_id "$src")
+  if [[ $id == "$PLACEHOLDER_PREFIX"* ]]; then
+    fail "refusing placeholder id '$id'. Copy templates/shell-plugin, set a real id, and install that plugin"
+  fi
+  hash=$(tree_hash "$src")
+  [[ -n $hash ]] || fail "could not hash $src"
+
+  if (( enable_after )) && ! command -v omarchy >/dev/null 2>&1; then
+    fail "--enable needs the omarchy command on PATH. Install the files without --enable, then enable on an Omarchy machine"
+  fi
+
+  refuse_root
+  dest_root=$(plugins_dir)
+  target=$dest_root/$id
+
+  if [[ -L $target ]]; then
+    fail "refusing to replace symlink $target. Remove it with: omarchy plugin remove $id"
+  fi
+  if [[ -e $target && ! -d $target ]]; then
+    fail "target exists and is not a directory: $target"
+  fi
+
+  receipt=$target/$RECEIPT_NAME
+  if [[ -d $target && -f $receipt ]]; then
+    local old_hash old_name
+    old_hash=$(receipt_field "$receipt" sourceHash || true)
+    old_name=$(receipt_field "$receipt" collectionPlugin || true)
+    if [[ $old_hash == "$hash" && $old_name == "$name" ]]; then
+      echo "Already installed: $id ($name)"
+      if (( enable_after )); then
+        confirm "Enable $id? This asks the running shell to update shell.json."
+        enable_installed "$id"
+      fi
+      return 0
+    fi
+  elif [[ -d $target && ! -f $receipt && replace -eq 0 ]]; then
+    fail "plugin '$id' is already at $target and was not installed by omarchy-plugins. Pass --replace to move it aside, or use: omarchy plugin update $id"
+  fi
+
+  local prompt
+  if [[ -d $target ]]; then
+    prompt="Replace $target with plugins/$name? The current directory will be moved to a backup."
+  else
+    prompt="Install $id from plugins/$name into $target?"
+  fi
+  if (( enable_after )); then
+    prompt="$prompt Enabling will update shell.json through the running shell."
+  fi
+  confirm "$prompt"
+
+  echo "Copying files only. Plugin code is not executed. Review it before enabling $id." >&2
+
+  mkdir -p -- "$dest_root"
+  stage=$(mktemp -d "${dest_root}/.install.${id}.XXXXXX")
+  STAGE_DIR=$stage
+  trap cleanup_stage EXIT
+  if ! copy_tree "$src" "$stage"; then
+    rm -rf -- "$stage"
+    fail "failed to copy plugin files"
+  fi
+  write_receipt "$stage" "$name" "$id" "$hash"
+
+  backup=""
+  if [[ -d $target ]]; then
+    backup=$(next_backup_path "${dest_root}/.${id}.bak.$(date -u +%Y%m%dT%H%M%SZ)")
+    if ! mv -- "$target" "$backup"; then
+      rm -rf -- "$stage"
+      fail "failed to back up $target"
+    fi
+    echo "Backed up previous $id to $backup"
+  fi
+  if ! mv -- "$stage" "$target"; then
+    if [[ -n $backup ]]; then
+      mv -- "$backup" "$target" || true
+    else
+      rm -rf -- "$stage"
+    fi
+    fail "failed to move plugin into place"
+  fi
+
+  stage=""
+  STAGE_DIR=""
+  trap - EXIT
+  echo "Installed $id into $target"
+  if (( enable_after )); then
+    enable_installed "$id"
+  else
+    try_rescan || true
+    echo "Not enabled. On Omarchy, review the files, then run: omarchy plugin enable $id"
+  fi
+}
+
+enable_installed() {
+  local id=$1
+  if ! command -v omarchy-shell >/dev/null 2>&1; then
+    fail "--enable needs omarchy-shell. Files are installed. When the shell is running: omarchy plugin enable $id"
+  fi
+  if ! try_rescan; then
+    fail "not enabling $id because rescan failed. Files are installed."
+  fi
+  # omarchy plugin enable writes ~/.config/omarchy/shell.json through the shell.
+  # It has no --yes flag; placement flags are passed through by the user via
+  # the omarchy CLI, not by this installer.
+  backup_shell_json
+  if ! omarchy plugin enable "$id"; then
+    fail "omarchy plugin enable $id failed. Files remain installed."
+  fi
+  echo "Enabled $id"
+}
+
+cmd_remove() {
+  local name=""
+  ASSUME_YES=0
+  while (($#)); do
+    case $1 in
+      --yes | -y)
+        ASSUME_YES=1
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      -*)
+        fail "unknown remove option: $1"
+        ;;
+      *)
+        [[ -z $name ]] || fail "unexpected argument: $1"
+        name=$1
+        shift
+        ;;
+    esac
+  done
+  (($# == 0)) || fail "unexpected argument: $1"
+  [[ -n $name ]] || fail "usage: omarchy-plugins remove <name> [--yes]"
+
+  local src id dest_root target receipt backup
+  src=$(collection_plugin_dir "$name")
+  id=$(manifest_id "$src")
+  [[ -n $id ]] || fail "manifest id is empty in $src"
+  refuse_root
+  dest_root=$(plugins_dir)
+  target=$dest_root/$id
+
+  if [[ ! -e $target && ! -L $target ]]; then
+    echo "Not installed: $id"
+    return 0
+  fi
+  if [[ -L $target ]]; then
+    fail "refusing to remove symlink $target. Use: omarchy plugin remove $id"
+  fi
+  if [[ ! -d $target ]]; then
+    fail "target exists and is not a directory: $target"
+  fi
+  receipt=$target/$RECEIPT_NAME
+  if [[ ! -f $receipt ]]; then
+    fail "refusing to remove $target: no $RECEIPT_NAME from this installer. Use: omarchy plugin remove $id"
+  fi
+  local stamped
+  stamped=$(receipt_field "$receipt" id || true)
+  if [[ $stamped != "$id" ]]; then
+    fail "receipt id '$stamped' does not match manifest id '$id'"
+  fi
+
+  confirm "Move $target aside to a backup?"
+  try_disable "$id"
+  backup=$(next_backup_path "${dest_root}/.${id}.bak.$(date -u +%Y%m%dT%H%M%SZ)")
+  mv -- "$target" "$backup"
+  echo "Removed $id. Backup at: $backup"
+  try_rescan || true
+}
+
+main() {
+  local cmd=${1:-}
+  if [[ -z $cmd ]]; then
+    usage >&2
+    exit 2
+  fi
+  shift
+  case $cmd in
+    -h | --help | help)
+      usage
+      ;;
+    list)
+      require_tools
+      cmd_list "$@"
+      ;;
+    validate)
+      require_tools
+      cmd_validate "$@"
+      ;;
+    install)
+      require_tools
+      cmd_install "$@"
+      ;;
+    remove | uninstall)
+      require_tools
+      cmd_remove "$@"
+      ;;
+    *)
+      echo "omarchy-plugins: unknown command '$cmd'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

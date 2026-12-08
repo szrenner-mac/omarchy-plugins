@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "change.me.template",
+  "name": "Template plugin",
+  "version": "0.1.0",
+  "author": "Your Name",
+  "description": "Replace this description",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Template plugin",
+    "description": "Replace this description",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

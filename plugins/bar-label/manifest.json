@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "zrenner.bar-label",
+  "name": "Bar label",
+  "version": "0.1.0",
+  "author": "Stefan Zrenner",
+  "description": "Shows a short text label on the Omarchy bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Bar label",
+    "description": "Shows a short text label on the Omarchy bar",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "text": "label"
+    },
+    "schema": [
+      {
+        "key": "text",
+        "type": "string",
+        "label": "Text"
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.nope",
+  "name": "Nope",
+  "version": "0.0.0",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Widget.qml" }
+}
