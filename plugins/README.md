@@ -7,5 +7,6 @@ The collection repository is not itself a plugin. `omarchy plugin add <this-repo
 | Directory | Manifest id | Kind |
 | --- | --- | --- |
 | `bar-label` | `zrenner.bar-label` | `bar-widget` |
+| `update-health` | `zrenner.update-health` | `bar-widget`, plus a `post-update` hook |
 
 `templates/shell-plugin` is a copy-me starting point. It is not listed here and the installer will not install its placeholder id.

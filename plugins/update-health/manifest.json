@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "zrenner.update-health",
+  "name": "Update health",
+  "version": "0.1.0",
+  "author": "Stefan Zrenner",
+  "description": "Shows whether the last Omarchy update left plugins and units healthy",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Update health",
+    "description": "ok / warn / broken counts from the latest update report",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

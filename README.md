@@ -2,11 +2,12 @@
 
 A collection of [Omarchy](https://omarchy.org) shell plugins. Omarchy is DHH's Arch Linux and Hyprland setup. Its shell plugins are QML directories with a `manifest.json`, loaded by `omarchy-shell`. This repository follows that contract. It is not affiliated with Omarchy, Basecamp, or plugins.omarchy.org.
 
-Today the collection contains one plugin:
+Today the collection contains two plugins:
 
 | Directory | Id | Kind | What it does |
 | --- | --- | --- | --- |
 | [`plugins/bar-label`](plugins/bar-label/) | `zrenner.bar-label` | `bar-widget` | Shows a short text label on the bar. Default text: `label`. Does nothing else. |
+| [`plugins/update-health`](plugins/update-health/) | `zrenner.update-health` | `bar-widget` | After `omarchy update`, records a read-only health report and shows ok / warn / broken on the bar. |
 
 `omarchy plugin add` installs a git repository that has `manifest.json` at its root. This repository is a collection, so that command does not install `bar-label`. Use the installer below. Details of the upstream mechanisms are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
@@ -16,7 +17,7 @@ Today the collection contains one plugin:
 - A user account. The installer refuses to run as root and does not call sudo
 - Omarchy, only if you want the widget to appear. The installer copies files without it. `--enable` needs the `omarchy` command and a running `omarchy-shell`
 
-The manifest checks match `omarchy plugin validate` from Omarchy's default branch as read on 8 December 2026 (`schemaVersion` 1). The upstream `version` file in that tree is `4.0.0.alpha`. The manual in the same tree also mentions installs from before 4.6. Treat `schemaVersion` 1 as the line this repo targets.
+The manifest checks match `omarchy plugin validate` from [omacom/omarchy](https://github.com/omacom/omarchy) branch `quattro` as read on 8 December 2026 (`schemaVersion` 1). That tree's `version` file is `4.0.0.alpha`. The manual in the same tree also mentions installs from before 4.6. Treat `schemaVersion` 1 as the line this repo targets.
 
 ## Install
 
@@ -73,6 +74,20 @@ A second remove, when the plugin is not installed, succeeds.
 ```
 
 `--replace` is only for a destination that this installer did not write. An update of a plugin this installer wrote is automatic: the previous directory is moved to a backup, then the new files are copied.
+
+## Update health
+
+```bash
+./omarchy-plugins install update-health
+```
+
+That copies the plugin and installs a `post-update` hook at `~/.config/omarchy/hooks/post-update.d/zrenner-update-health`. The hook only writes a report. It does not enable the bar widget. On Omarchy:
+
+```bash
+omarchy plugin enable zrenner.update-health
+```
+
+Details, including what the report contains and the optional Grok summary, are in [`plugins/update-health/README.md`](plugins/update-health/README.md).
 
 ## Screenshots
 

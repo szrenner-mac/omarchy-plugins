@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# omarchy-plugins-hook: zrenner.update-health
+# SPDX-License-Identifier: MIT
+# Copied into ~/.config/omarchy/hooks/post-update.d/ the same way as
+# `omarchy hook install post-update`. Omarchy runs that directory with bash
+# after system package upgrades and before AUR builds. This script only records
+# a report. It does not change packages, disable plugins, or call sudo.
+
+set -u
+
+plugin_dir=${UPDATE_HEALTH_PLUGIN_DIR:-${HOME:-}/.config/omarchy/plugins/zrenner.update-health}
+cli=$plugin_dir/bin/update-health
+
+if [[ ! -f $cli ]]; then
+  echo "update-health: collector not found at $cli" >&2
+  exit 0
+fi
+
+if [[ -x $cli ]]; then
+  "$cli" record --trigger post-update || echo "update-health: record failed" >&2
+else
+  bash "$cli" record --trigger post-update || echo "update-health: record failed" >&2
+fi
+exit 0

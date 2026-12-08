@@ -1,6 +1,19 @@
 # Architecture
 
-This collection follows Omarchy's existing extension points. It does not define a second plugin runtime. Research below is from the default branch of [basecamp/omarchy](https://github.com/basecamp/omarchy) as read on 8 December 2026.
+This collection follows Omarchy's existing extension points. It does not define a second plugin runtime.
+
+**Rechecked 8 December 2026 against [omacom/omarchy](https://github.com/omacom/omarchy) branch `quattro`.** The upstream repository moved from `basecamp/omarchy` to `omacom/omarchy`. The notes below from the earlier read still match that branch except where this section says otherwise. The `version` file on `quattro` is still `4.0.0.alpha`.
+
+What that recheck changed for this collection:
+
+- `omarchy update` runs `omarchy-hook post-update` after system packages, migrations, and service restarts, and before `omarchy-update-aur-pkgs`. `update-health` records that timing instead of pretending the hook sees AUR builds from the same update.
+- There is still no pre-update hook. The before-state is the previous report, plus old and new versions on pacman log lines.
+- `omarchy plugin list --json` is `shell listPlugins`. The objects have `id`, `name`, `kinds`, `enabled`, `active`, `canDisable`, `firstParty`, and `clonedFrom`. They do not include load errors. Load failures are `console.warn("Plugin widget <id> failed: ...")` in `shell/shell.qml`, and the shell is started with `systemd-cat -t omarchy-shell`, so `journalctl -t omarchy-shell` is the log.
+- A bar widget that implements `open`, `close`, and `opened` is summoned as its own panel (`isBarWidgetPanelPlugin`). Adding a separate `panel` kind switches summon onto the panel loader instead. `update-health` stays a `bar-widget` and uses `PopupCard` from `qs.Ui`.
+- Rollback commands that exist: `omarchy snapshot list`, `omarchy snapshot boot <number>`, `omarchy snapshot restore <number>`. They are suggestions in the report only.
+- User themes, menu JSONC, Hyprland overrides, and inline bar modules are unchanged and still not installed by this collection.
+
+The earlier research, from the default branch of `basecamp/omarchy` on the same day, follows.
 
 The tree's `version` file contains `4.0.0.alpha`. The same tree's manual (`manual/44-dotfiles.md`) mentions editor defaults changing for installs "before 4.6". Those two facts are both in that tree. Compatibility in this repository is the shell-plugin contract (`schemaVersion` 1), not a guess at a single marketing version.
 
@@ -55,7 +68,7 @@ The public catalog is [plugins.omarchy.org](https://plugins.omarchy.org). Listin
 
 ## Other extension points
 
-These are real, and this collection does not install them. No plugin shipped here uses them. A later plugin can, by writing the files Omarchy already reads, without a new API.
+These are real Omarchy mechanisms. `update-health` uses the post-update hook. Menu rows, themes, Hyprland overrides, and inline bar modules are not installed by anything in this collection. A later plugin can use them by writing the files Omarchy already reads.
 
 ### Hooks
 
@@ -70,7 +83,7 @@ These are real, and this collection does not install them. No plugin shipped her
 | `font-set` | After a font change; font name in `$1` |
 | `battery-low` | Battery is low; percentage in `$1` |
 
-The current manual says `post-update` and `pre-refresh-pacman` run while Omarchy's sudo authorization for that command is still fresh. This repository does not install hooks and does not use sudo.
+`omarchy update` keeps its sudo timestamp fresh across the post-update hook (`bin/omarchy-update` on `quattro`). `update-health` installs a post-update hook and does not use that authorization. No script in this repository calls sudo.
 
 ### Menu rows
 
@@ -110,12 +123,15 @@ A custom QML module is `{ "id": "gpu", "type": "qml" }` with a file at `~/.confi
 ```
 plugins/<name>/manifest.json    Omarchy shell-plugin manifest
 plugins/<name>/*.qml            entry point named by the manifest
+plugins/<name>/hooks/<event>/   scripts copied into ~/.config/omarchy/hooks/<event>.d/
 plugins/<name>/install.sh       calls ./omarchy-plugins install <name>
 plugins/<name>/uninstall.sh     calls ./omarchy-plugins remove <name>
 templates/shell-plugin/         copy-me plugin; id prefix change.me. is refused
 ./omarchy-plugins               copies, backs up, removes; does not execute QML
 lib/validate-plugin.sh          same checks as omarchy plugin validate
 ```
+
+A hook script must contain the line `# omarchy-plugins-hook: <manifest id>`. Install copies it the way `omarchy hook install` does (`cp` plus mode `0755`) and backs up an existing file first. Remove moves that file aside only while the marker is still there. The installer does not run the hook.
 
 `./omarchy-plugins install <name>`:
 

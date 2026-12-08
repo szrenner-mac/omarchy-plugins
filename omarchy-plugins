@@ -14,6 +14,8 @@ set -euo pipefail
 SCRIPT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/validate-plugin.sh
 source "$SCRIPT_ROOT/lib/validate-plugin.sh"
+# shellcheck source=lib/install-hooks.sh
+source "$SCRIPT_ROOT/lib/install-hooks.sh"
 
 COLLECTION_ROOT=${OMARCHY_PLUGINS_ROOT:-$SCRIPT_ROOT}
 ASSUME_YES=0
@@ -46,10 +48,13 @@ Commands:
 
   install <name> [--enable] [--replace] [--yes]
       Copy plugins/<name> into ~/.config/omarchy/plugins/<id>/.
-      Refuses to replace a directory this installer did not write unless
-      --replace is given. --enable asks a running Omarchy shell to enable
-      the plugin after the copy. Without --yes, install and remove refuse
-      to change anything when stdin or stdout is not a terminal.
+      If that directory contains hooks/<event>/<file>, also copy each file
+      into ~/.config/omarchy/hooks/<event>.d/<file> (the same place as
+      omarchy hook install), after backing up anything it replaces.
+      Refuses to replace a directory or hook this installer did not write
+      unless --replace is given. --enable asks a running Omarchy shell to
+      enable the plugin after the copy. Without --yes, install and remove
+      refuse to change anything when stdin or stdout is not a terminal.
 
   remove <name> [--yes]
       Move an installed copy this installer wrote to a timestamped backup.
@@ -322,6 +327,7 @@ cmd_install() {
     old_name=$(receipt_field "$receipt" collectionPlugin || true)
     if [[ $old_hash == "$hash" && $old_name == "$name" ]]; then
       echo "Already installed: $id ($name)"
+      install_hooks "$src" "$target" "$id" 0 "$replace"
       if (( enable_after )); then
         confirm "Enable $id? This asks the running shell to update shell.json."
         enable_installed "$id"
@@ -343,7 +349,7 @@ cmd_install() {
   fi
   confirm "$prompt"
 
-  echo "Copying files only. Plugin code is not executed. Review it before enabling $id." >&2
+  echo "Copying files only. Plugin code is not executed. Hook scripts are copied into the Omarchy hooks directory and are not run now. Review them before enabling $id." >&2
 
   mkdir -p -- "$dest_root"
   stage=$(mktemp -d "${dest_root}/.install.${id}.XXXXXX")
@@ -377,6 +383,7 @@ cmd_install() {
   STAGE_DIR=""
   trap - EXIT
   echo "Installed $id into $target"
+  install_hooks "$src" "$target" "$id" 1 "$replace"
   if (( enable_after )); then
     enable_installed "$id"
   else
@@ -462,6 +469,7 @@ cmd_remove() {
   backup=$(next_backup_path "${dest_root}/.${id}.bak.$(date -u +%Y%m%dT%H%M%SZ)")
   mv -- "$target" "$backup"
   echo "Removed $id. Backup at: $backup"
+  remove_hooks "$id" "$backup/$RECEIPT_NAME"
   try_rescan || true
 }
 

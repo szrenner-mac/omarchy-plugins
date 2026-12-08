@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Read-only update health report. Does not install packages, disable plugins,
+# or call sudo.
+
+set -euo pipefail
+umask 077
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../lib/pacman.sh
+source "$ROOT/lib/pacman.sh"
+# shellcheck source=../lib/plugins.sh
+source "$ROOT/lib/plugins.sh"
+# shellcheck source=../lib/report.sh
+source "$ROOT/lib/report.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: update-health <command>
+
+Commands:
+  record [--trigger NAME]   Write a dated markdown and JSON report.
+  status [--json]           Print the latest report's ok/warn/broken counts.
+  summarize                 Send only the latest report markdown to the xAI API.
+                            Off unless XAI_API_KEY is set. Never called by record.
+
+record is what the post-update hook runs. It reads versions, the pacman log,
+installed shell plugins, and failed user units. Missing tools are noted, not fatal.
+EOF
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  record)
+    trigger=manual
+    while (($#)); do
+      case $1 in
+        --trigger)
+          trigger=${2:-}
+          [[ -n $trigger ]] || { echo "update-health: --trigger needs a value" >&2; exit 1; }
+          shift 2
+          ;;
+        *)
+          echo "update-health: unknown argument: $1" >&2
+          exit 1
+          ;;
+      esac
+    done
+    uh_record "$trigger"
+    ;;
+  status)
+    uh_status "${1:-}"
+    ;;
+  summarize)
+    uh_summarize
+    ;;
+  -h | --help | help | "")
+    usage
+    ;;
+  *)
+    echo "update-health: unknown command '$cmd'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
