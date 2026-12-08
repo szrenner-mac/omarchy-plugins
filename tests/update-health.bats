@@ -102,7 +102,7 @@ EOF
   grep -q 'Unexpected token' "$UPDATE_HEALTH_STATE_DIR/latest.md"
 }
 
-@test "an unpinned git checkout is a warning" {
+@test "a clean branch checkout is ok and a dirty one is a warning" {
   local dir="$UPDATE_HEALTH_PLUGINS_DIR/floating"
   mkdir -p "$dir"
   cp "$REPO_ROOT/plugins/bar-label/manifest.json" "$dir/manifest.json"
@@ -114,10 +114,76 @@ EOF
   git -C "$dir" config user.name "Test"
   git -C "$dir" add manifest.json BarWidget.qml
   git -C "$dir" commit -q -m "init"
+  : >"$UPDATE_HEALTH_JOURNAL"
+  : >"$UPDATE_HEALTH_FAILED_UNITS"
   run "$CLI" record --trigger test
   [ "$status" -eq 0 ]
   [[ $(jq -r '.plugins | map(select(.id == "example.floating")) | .[0].pin' "$UPDATE_HEALTH_STATE_DIR/latest.json") == unpinned ]]
+  [[ $(jq -r '.plugins | map(select(.id == "example.floating")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == ok ]]
+  echo 'dirty' >>"$dir/BarWidget.qml"
+  run "$CLI" record --trigger test
+  [ "$status" -eq 0 ]
+  [[ $(jq -r '.plugins | map(select(.id == "example.floating")) | .[0].dirty' "$UPDATE_HEALTH_STATE_DIR/latest.json") == true ]]
   [[ $(jq -r '.plugins | map(select(.id == "example.floating")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == warn ]]
+}
+
+@test "git metadata whose HEAD cannot be resolved is a warning" {
+  local dir="$UPDATE_HEALTH_PLUGINS_DIR/broken-git"
+  mkdir -p "$dir"
+  cp "$REPO_ROOT/tests/fixtures/package-plugin/manifest.json" "$dir/manifest.json"
+  cp "$REPO_ROOT/tests/fixtures/package-plugin/Widget.qml" "$dir/Widget.qml"
+  printf '%s\n' 'gitdir: /tmp/update-health-missing-gitdir' >"$dir/.git"
+  : >"$UPDATE_HEALTH_JOURNAL"
+  : >"$UPDATE_HEALTH_FAILED_UNITS"
+  run "$CLI" record --trigger test
+  [ "$status" -eq 0 ]
+  [[ $(jq -r '.plugins | map(select(.id == "superwhisper.panel")) | .[0].pin' "$UPDATE_HEALTH_STATE_DIR/latest.json") == detached-missing ]]
+  [[ $(jq -r '.plugins | map(select(.id == "superwhisper.panel")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == warn ]]
+}
+
+@test "package symlink plugins are validated at the target" {
+  local real="$BATS_TEST_TMPDIR/package-plugin"
+  local resolved owners
+  cp -a "$REPO_ROOT/tests/fixtures/package-plugin" "$real"
+  ln -s "$real" "$UPDATE_HEALTH_PLUGINS_DIR/superwhisper-panel"
+  ln -s "$real/Widget.qml" "$real/also-widget.qml"
+  resolved=$(readlink -f "$UPDATE_HEALTH_PLUGINS_DIR/superwhisper-panel")
+  owners="$BATS_TEST_TMPDIR/owners.tsv"
+  printf '%s\t%s\n' "$resolved" "omarchy-meeting-recorder" >"$owners"
+  export UPDATE_HEALTH_PACKAGE_OWNERS="$owners"
+  : >"$UPDATE_HEALTH_JOURNAL"
+  : >"$UPDATE_HEALTH_FAILED_UNITS"
+  run "$CLI" record --trigger test
+  [ "$status" -eq 0 ]
+  [[ $(jq -r '.plugins | map(select(.directory == "superwhisper-panel")) | .[0].id' "$UPDATE_HEALTH_STATE_DIR/latest.json") == superwhisper.panel ]]
+  [[ $(jq -r '.plugins | map(select(.id == "superwhisper.panel")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == ok ]]
+  [[ $(jq -r '.plugins | map(select(.id == "superwhisper.panel")) | .[0].pin' "$UPDATE_HEALTH_STATE_DIR/latest.json") == package-managed ]]
+  [[ $(jq -r '.plugins | map(select(.id == "superwhisper.panel")) | .[0].package' "$UPDATE_HEALTH_STATE_DIR/latest.json") == omarchy-meeting-recorder ]]
+  [[ $(jq -r '.summary.status' "$UPDATE_HEALTH_STATE_DIR/latest.json") == ok ]]
+  rm -f "$real/also-widget.qml"
+  ln -s /no/such/update-health-target "$UPDATE_HEALTH_PLUGINS_DIR/jankeesvw.meeting-recorder"
+  ln -s "$REPO_ROOT/tests/fixtures/string-schema" "$UPDATE_HEALTH_PLUGINS_DIR/bad-schema"
+  run "$CLI" record --trigger test
+  [ "$status" -eq 0 ]
+  [[ $(jq -r '.plugins | map(select(.directory == "jankeesvw.meeting-recorder")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == broken ]]
+  [[ $(jq -r '.plugins | map(select(.directory == "jankeesvw.meeting-recorder")) | .[0].validationDetail' "$UPDATE_HEALTH_STATE_DIR/latest.json") == "symlink target is missing" ]]
+  [[ $(jq -r '.plugins | map(select(.directory == "bad-schema")) | .[0].health' "$UPDATE_HEALTH_STATE_DIR/latest.json") == broken ]]
+  [[ $(jq -r '.plugins | map(select(.directory == "bad-schema")) | .[0].validationDetail' "$UPDATE_HEALTH_STATE_DIR/latest.json") == *schemaVersion* ]]
+}
+
+@test "the first report says there is no baseline and stays ok" {
+  mkdir -p "$UPDATE_HEALTH_PLUGINS_DIR/bar-label"
+  cp "$REPO_ROOT/plugins/bar-label/manifest.json" "$UPDATE_HEALTH_PLUGINS_DIR/bar-label/manifest.json"
+  cp "$REPO_ROOT/plugins/bar-label/BarWidget.qml" "$UPDATE_HEALTH_PLUGINS_DIR/bar-label/BarWidget.qml"
+  : >"$UPDATE_HEALTH_JOURNAL"
+  : >"$UPDATE_HEALTH_FAILED_UNITS"
+  run "$CLI" record --trigger test
+  [ "$status" -eq 0 ]
+  [[ $(jq -r .summary.status "$UPDATE_HEALTH_STATE_DIR/latest.json") == ok ]]
+  grep -q '4.0.3-1 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  grep -q '6.12.1-arch1-1 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  grep -q 'Hyprland 0.46.0 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  ! grep -q 'unknown ->' "$UPDATE_HEALTH_STATE_DIR/latest.md"
 }
 
 @test "the second report uses the first as its before snapshot and drops older packages" {

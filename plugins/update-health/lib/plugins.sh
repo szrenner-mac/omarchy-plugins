@@ -1,23 +1,24 @@
 # SPDX-License-Identifier: MIT
 # shellcheck shell=bash
 # Decide whether an installed shell plugin still matches the Omarchy manifest
-# contract (schemaVersion 1, entry points present, no symlinks).
+# contract (schemaVersion 1, entry points present). A plugin directory may be a
+# symlink to a package-owned tree; validate the target. The directory name does
+# not have to equal the manifest id.
 
 uh_check_plugin_dir() {
   local plugin_dir=$1
-  local manifest=$plugin_dir/manifest.json
-  local detail="" schema="" entry_present=false
-  local link id ep ep_json pair kind entry_point
+  local manifest detail="" schema="" entry_present=false
+  local id ep ep_json pair kind entry_point
 
+  if [[ -L $plugin_dir && ! -e $plugin_dir ]]; then
+    jq -n --arg detail "symlink target is missing" '{status:"broken", detail:$detail, schemaVersion:null, entryPresent:false}'
+    return 0
+  fi
   if [[ ! -d $plugin_dir ]]; then
     jq -n --arg detail "plugin directory not found" '{status:"broken", detail:$detail, schemaVersion:null, entryPresent:false}'
     return 0
   fi
-  link=$(find "$plugin_dir" -name .git -prune -o -type l -print -quit 2>/dev/null || true)
-  if [[ -n $link ]]; then
-    jq -n --arg detail "symlink is not allowed: $link" '{status:"broken", detail:$detail, schemaVersion:null, entryPresent:false}'
-    return 0
-  fi
+  manifest=$plugin_dir/manifest.json
   if [[ ! -f $manifest ]]; then
     jq -n --arg detail "missing manifest.json" '{status:"broken", detail:$detail, schemaVersion:null, entryPresent:false}'
     return 0

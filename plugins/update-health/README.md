@@ -19,7 +19,7 @@ Each report compares the current machine with the previous report when one exist
 | Packages | `[ALPM] upgraded`, `downgraded`, `installed`, and `removed` lines in the pacman log. With a previous report, lines after that report's time. Otherwise, the last 15 minutes of the newest line. Names listed by `pacman -Qqm` are marked `aur`; the rest are `pacman`. Capped at 400 lines. |
 | Kernel | `uname -r` |
 | Hyprland | the first line of `hyprctl version` |
-| Shell plugins | each directory in `~/.config/omarchy/plugins`. Manifest rules match `omarchy plugin validate` (schemaVersion must be the number 1, entry file present, no symlinks, id not `omarchy.*`). Git revision when `.git` exists. A branch checkout is **unpinned** (`omarchy plugin update` fast-forwards those). A detached HEAD is **pinned**. A copy with no `.git` is neither. |
+| Shell plugins | each directory in `~/.config/omarchy/plugins`. The manifest id is what counts; the directory name may differ. A symlink is resolved and the target is checked: missing target or an invalid manifest is broken, and a valid one is `package-managed` (owning package from `pacman -Qo` when that names one). Schema version must be the JSON number 1 and the entry file must exist. A branch checkout from `omarchy plugin add` is recorded as unpinned and still counts as ok. A dirty checkout, or git metadata whose HEAD cannot be resolved, is a warning. |
 | Load errors | `journalctl -t omarchy-shell` (the shell is started with `systemd-cat -t omarchy-shell`). `omarchy plugin list` does not include load errors. The shell `console.warn`s `Plugin widget <id> failed: ...` from `shell/shell.qml`. `PluginRegistry:` warnings are notes. If journalctl cannot read the log, the report says so and does not retry with sudo. |
 | Failed user units | `systemctl --user --failed`. Units whose names contain `omarchy` or `hyprland` count as broken. Others count as warnings. |
 
@@ -27,9 +27,11 @@ Missing tools are listed under notes. They do not abort the report.
 
 ### Counts
 
-- **broken**: a plugin that fails the manifest check or has a shell load error, plus a failed user unit named like omarchy or hyprland
-- **warn**: an unpinned or dirty plugin, any other failed user unit, and each note (including "no earlier report")
-- **ok**: a plugin that validates, has no load error, and is not an unpinned or dirty git checkout
+- **broken**: a plugin whose target is missing, whose manifest is invalid, or which has a shell load error, plus a failed user unit named like omarchy or hyprland
+- **warn**: a dirty git checkout, a checkout whose HEAD cannot be resolved, any other failed user unit, and each note about a check that could not be run
+- **ok**: a plugin that validates and has no load error, including a package-managed symlink and a clean branch checkout
+
+The first report has no earlier snapshot. Version lines say `first report, no baseline` instead of `unknown ->`. That is not a warning.
 
 Status is broken if any item is broken, otherwise warn if any item is a warning, otherwise ok.
 

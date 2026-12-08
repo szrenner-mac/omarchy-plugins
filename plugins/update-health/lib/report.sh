@@ -53,43 +53,86 @@ uh_probe() {
   "$@" 2>/dev/null || return 1
 }
 
+uh_owning_package() {
+  local path=$1
+  local line pkg
+  if [[ -n ${UPDATE_HEALTH_PACKAGE_OWNERS+x} ]]; then
+    [[ -f ${UPDATE_HEALTH_PACKAGE_OWNERS:-} ]] || return 1
+    pkg=$(awk -F '\t' -v p="$path" '$1 == p { print $2; exit }' "$UPDATE_HEALTH_PACKAGE_OWNERS")
+    [[ -n $pkg ]] || return 1
+    printf '%s\n' "$pkg"
+    return 0
+  fi
+  command -v pacman >/dev/null 2>&1 || return 1
+  line=$(pacman -Qo -- "$path" 2>/dev/null | head -n 1 || true)
+  if [[ $line =~ is\ owned\ by\ ([^[:space:]]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}
+
 uh_git_pin() {
   local dir=$1
   if [[ ! -e $dir/.git ]]; then
-    jq -n '{revision:null, pin:"none", branch:null, dirty:false, note:"copied, not a git checkout"}'
+    jq -n '{revision:null, pin:"none", branch:null, dirty:false, package:null, note:"copied, not a git checkout"}'
     return 0
   fi
   if ! command -v git >/dev/null 2>&1; then
-    jq -n '{revision:null, pin:"unknown", branch:null, dirty:false, note:"git is not on PATH"}'
+    jq -n '{revision:null, pin:"unknown", branch:null, dirty:false, package:null, note:"git is not on PATH"}'
     return 0
   fi
   local revision branch dirty=false note=""
   revision=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || true)
   if [[ -z $revision ]]; then
-    jq -n '{revision:null, pin:"unknown", branch:null, dirty:false, note:"git metadata is unreadable"}'
+    jq -n '{revision:null, pin:"detached-missing", branch:null, dirty:false, package:null, note:"git metadata is present but HEAD cannot be resolved"}'
     return 0
   fi
   if branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null); then
-    note="on branch $branch; omarchy plugin update fast-forwards unpinned checkouts"
+    note="tracks branch $branch. omarchy plugin add does this; it is not a warning unless the checkout is dirty."
     if [[ -n $(git -C "$dir" status --porcelain 2>/dev/null || true) ]]; then
       dirty=true
     fi
     jq -n --arg revision "$revision" --arg branch "$branch" --arg note "$note" --argjson dirty "$dirty" \
-      '{revision:$revision, pin:"unpinned", branch:$branch, dirty:$dirty, note:$note}'
+      '{revision:$revision, pin:"unpinned", branch:$branch, dirty:$dirty, package:null, note:$note}'
   else
     if [[ -n $(git -C "$dir" status --porcelain 2>/dev/null || true) ]]; then
       dirty=true
     fi
     jq -n --arg revision "$revision" --argjson dirty "$dirty" \
-      '{revision:$revision, pin:"pinned", branch:null, dirty:$dirty, note:"detached HEAD"}'
+      '{revision:$revision, pin:"pinned", branch:null, dirty:$dirty, package:null, note:"detached HEAD"}'
   fi
+}
+
+uh_install_source() {
+  local dir=$1
+  local target package note
+  if [[ -L $dir ]]; then
+    if [[ ! -e $dir ]]; then
+      jq -n '{revision:null, pin:"package-managed", branch:null, dirty:false, package:null, note:"symlink target is missing"}'
+      return 0
+    fi
+    target=$(readlink -f -- "$dir" 2>/dev/null || readlink -- "$dir")
+    package=$(uh_owning_package "$target" || uh_owning_package "$dir" || true)
+    if [[ -n $package ]]; then
+      note="shipped by package $package"
+    elif [[ -n ${UPDATE_HEALTH_PACKAGE_OWNERS+x} ]] || command -v pacman >/dev/null 2>&1; then
+      note="package-managed symlink; pacman -Qo did not name an owner"
+    else
+      note="package-managed symlink; pacman is not on PATH"
+    fi
+    jq -n --arg note "$note" --arg package "$package" \
+      '{revision:null, pin:"package-managed", branch:null, dirty:false, package:(if $package == "" then null else $package end), note:$note}'
+    return 0
+  fi
+  uh_git_pin "$dir"
 }
 
 uh_plugin_health() {
   local validation=$1 pin=$2 dirty=$3 load_error=$4
   if [[ $validation == broken || -n $load_error ]]; then
     printf '%s\n' broken
-  elif [[ $pin == unpinned || $dirty == true ]]; then
+  elif [[ $dirty == true || $pin == detached-missing ]]; then
     printf '%s\n' warn
   else
     printf '%s\n' ok
@@ -99,17 +142,18 @@ uh_plugin_health() {
 uh_collect_plugins() {
   local root=$1
   local journal_json=$2
-  local tmp dir id check gitinfo health load_error
+  local tmp dir id directory check gitinfo health load_error
   tmp=$(mktemp)
   : >"$tmp"
   if [[ -d $root ]]; then
     for dir in "$root"/*; do
-      [[ -d $dir ]] || continue
+      [[ -d $dir || -L $dir ]] || continue
       [[ $(basename -- "$dir") == .* ]] && continue
+      directory=$(basename -- "$dir")
       id=$(jq -r '.id // empty' "$dir/manifest.json" 2>/dev/null || true)
-      [[ -n $id ]] || id=$(basename -- "$dir")
+      [[ -n $id ]] || id=$directory
       check=$(uh_check_plugin_dir "$dir")
-      gitinfo=$(uh_git_pin "$dir")
+      gitinfo=$(uh_install_source "$dir")
       load_error=$(jq -r --arg id "$id" '[.errors[] | select(.pluginId == $id) | .message] | first // ""' <<<"$journal_json")
       health=$(uh_plugin_health \
         "$(jq -r '.status' <<<"$check")" \
@@ -118,6 +162,7 @@ uh_collect_plugins() {
         "$load_error")
       jq -nc \
         --arg id "$id" \
+        --arg directory "$directory" \
         --arg path "$dir" \
         --argjson check "$check" \
         --argjson git "$gitinfo" \
@@ -125,6 +170,7 @@ uh_collect_plugins() {
         --arg load "$load_error" \
         '{
           id: $id,
+          directory: $directory,
           path: $path,
           health: $health,
           validation: $check.status,
@@ -135,7 +181,14 @@ uh_collect_plugins() {
           pin: $git.pin,
           branch: $git.branch,
           dirty: $git.dirty,
-          pinNote: $git.note,
+          package: $git.package,
+          pinNote: (
+            if $directory != $id and $id != "" then
+              $git.note + " Directory name " + $directory + " differs from the manifest id."
+            else
+              $git.note
+            end
+          ),
           shellLoadError: (if $load == "" then null else $load end)
         }' >>"$tmp"
     done
@@ -222,9 +275,15 @@ uh_render_markdown() {
     echo "## Versions"
     echo
     jq -r '
-      "- Omarchy: \(.before.omarchyVersion // "unknown") -> \(.after.omarchyVersion // "unknown")",
-      "- Kernel: \(.before.kernel // "unknown") -> \(.after.kernel // "unknown")",
-      "- Hyprland: \(.before.hyprland // "unknown") -> \(.after.hyprland // "unknown")",
+      def baseline($name; $before; $after):
+        if .before == null then
+          "- \($name): \($after // "unknown") (first report, no baseline)"
+        else
+          "- \($name): \($before // "unknown") -> \($after // "unknown")"
+        end;
+      baseline("Omarchy"; .before.omarchyVersion; .after.omarchyVersion),
+      baseline("Kernel"; .before.kernel; .after.kernel),
+      baseline("Hyprland"; .before.hyprland; .after.hyprland),
       ""
     ' "$json"
     echo "## Changelog"
@@ -241,7 +300,7 @@ uh_render_markdown() {
     echo
     echo "## Shell plugins"
     echo
-    jq -r '.plugins[]? | "- \(.id): \(.health) (validation \(.validation), pin \(.pin), git \(.gitRevision // "none"))\(if .shellLoadError then " load error: " + .shellLoadError else "" end)\(if .validationDetail != "" then " — " + .validationDetail else "" end)"' "$json"
+    jq -r '.plugins[]? | "- \(.id): \(.health) (validation \(.validation), pin \(.pin)\(if .package then ", package " + .package else "" end), git \(.gitRevision // "none"))\(if .shellLoadError then " load error: " + .shellLoadError else "" end)\(if (.validationDetail // "") != "" then " — " + .validationDetail else "" end)\(if (.pinNote // "") != "" then " — " + .pinNote else "" end)"' "$json"
     echo
     echo "## Failed user units"
     echo
@@ -282,8 +341,6 @@ uh_record() {
     if [[ -n $since ]]; then
       since=$(uh_epoch "$since")
     fi
-  else
-    notes=$(jq -n --argjson notes "$notes" '$notes + ["No earlier report, so the before-state is unknown."]')
   fi
 
   omarchy=$(uh_probe UPDATE_HEALTH_OMARCHY_VERSION omarchy-version || uh_probe UPDATE_HEALTH_OMARCHY_VERSION omarchy version || true)

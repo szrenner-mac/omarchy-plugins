@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-08
+
+### Fixed
+
+- `update-health` follows a plugin directory symlink and checks the target. Package-managed plugins are ok when the manifest is valid, and the report names the owning package from `pacman -Qo` when it can. A directory name that differs from the manifest id is not a failure.
+- A clean branch checkout from `omarchy plugin add` is ok, with a note. Only a dirty checkout, or git metadata whose HEAD cannot be resolved, is a warning.
+- The first report says `first report, no baseline` for Omarchy, kernel, and Hyprland instead of `unknown ->`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
