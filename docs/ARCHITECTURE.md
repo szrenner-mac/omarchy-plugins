@@ -164,4 +164,4 @@ CI checks the manifest rules, the copy, the backup, and the refusal paths. CI do
 - Whether each plugin should also be published as its own git repository so `omarchy plugin add` and plugins.omarchy.org can carry it. This monorepo cannot be that URL.
 - The id prefix (`zrenner.` versus a project name).
 - Which Omarchy channel to treat as the support line once `version` and the manual's "4.6" wording are reconciled upstream.
-- Where the public git remote should live. This project was created as a private Origin repository.
+- The public git remote is https://github.com/szrenner-mac/omarchy-plugins. The project was created first as a private Origin repository.

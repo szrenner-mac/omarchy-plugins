@@ -2,7 +2,7 @@
 
 ## Reporting
 
-Please do not file a public issue for a vulnerability. Once this repository is on GitHub, open a private security advisory. Until then, contact Stefan Zrenner privately and wait for a reply before you describe the problem in public.
+Please do not file a public issue for a vulnerability. Open a private security advisory: https://github.com/szrenner-mac/omarchy-plugins/security/advisories/new
 
 Include what you ran, what you expected, and what happened. You do not need to write a proof-of-concept exploit.
 
@@ -18,6 +18,5 @@ A receipt file records which directory this installer wrote. `remove` will not m
 
 | Version | Supported |
 | --- | --- |
+| 0.2.x | yes |
 | 0.1.x | yes |
-
-There are no older releases.

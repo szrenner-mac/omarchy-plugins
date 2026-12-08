@@ -1,5 +1,7 @@
 # omarchy-plugins
 
+[![CI](https://github.com/szrenner-mac/omarchy-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/szrenner-mac/omarchy-plugins/actions/workflows/ci.yml)
+
 A collection of [Omarchy](https://omarchy.org) shell plugins. Omarchy is DHH's Arch Linux and Hyprland setup. Its shell plugins are QML directories with a `manifest.json`, loaded by `omarchy-shell`. This repository follows that contract. It is not affiliated with Omarchy, Basecamp, or plugins.omarchy.org.
 
 Today the collection contains two plugins:
@@ -22,7 +24,7 @@ The manifest checks match `omarchy plugin validate` from [omacom/omarchy](https:
 ## Install
 
 ```bash
-git clone <this-repository-url>
+git clone https://github.com/szrenner-mac/omarchy-plugins.git
 cd omarchy-plugins
 ./omarchy-plugins install bar-label
 ```
