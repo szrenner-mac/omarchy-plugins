@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "zrenner.update-health",
   "name": "Update health",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "Stefan Zrenner",
   "description": "Shows whether the last Omarchy update left plugins and units healthy",
   "kinds": ["bar-widget"],

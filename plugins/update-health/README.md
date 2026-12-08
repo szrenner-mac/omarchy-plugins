@@ -70,7 +70,9 @@ You can record without waiting for an update:
 
 ## Panel
 
-The popup is a `PopupCard` from `qs.Ui`, anchored to the bar button. It shows the start of the latest report, a button that runs `xdg-open` on the markdown file, and a button for the Grok summary. Broken counts use the button's urgent color (`active`).
+The bar mark is one nerd-font heartbeat at the bar's icon size. It uses the theme foreground when the report is ok, `Color.warning` when the worst item is a warning, and the bar's urgent color when anything is broken. A single count is drawn beside it only when that count is above zero. The tooltip and the popup carry the full counts.
+
+The popup is a `PopupCard`. Its text scrolls inside a clipped box no taller than about 70% of the screen, with the border around that box. The top of the scroll is the status, the counts, the version lines, and only the warn and broken items. The full report markdown follows. Buttons open the markdown file and, when `XAI_API_KEY` is set, ask for the Grok summary.
 
 Suggested commands, printed in the report and not executed:
 

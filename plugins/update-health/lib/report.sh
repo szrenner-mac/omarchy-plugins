@@ -261,6 +261,37 @@ uh_changelog() {
   rm -f "$tmp"
 }
 
+# hyprctl prints "Hyprland 0.57.2 built from branch ...". Keep the version only.
+uh_short_hyprland() {
+  local raw=$1
+  if [[ $raw =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  printf '%s\n' "$raw"
+}
+
+# uh_format_version <label> <before> <after> <first 0|1> <shorten-hyprland 0|1>
+uh_format_version() {
+  local label=$1 before=$2 after=$3 first=$4 shorten=$5
+  local left=$before right=$after
+  if [[ $shorten == 1 ]]; then
+    left=$(uh_short_hyprland "$before")
+    right=$(uh_short_hyprland "$after")
+  fi
+  [[ -n $right ]] || right=unknown
+  if [[ $first == 1 ]]; then
+    printf '%s: %s (first report, no baseline)\n' "$label" "$right"
+    return 0
+  fi
+  [[ -n $left ]] || left=unknown
+  if [[ $left == "$right" && $right != unknown ]]; then
+    printf '%s: unchanged (%s)\n' "$label" "$right"
+  else
+    printf '%s: %s -> %s\n' "$label" "$left" "$right"
+  fi
+}
+
 uh_render_markdown() {
   local json=$1
   {
@@ -274,18 +305,8 @@ uh_render_markdown() {
     ' "$json"
     echo "## Versions"
     echo
-    jq -r '
-      def baseline($name; $before; $after):
-        if .before == null then
-          "- \($name): \($after // "unknown") (first report, no baseline)"
-        else
-          "- \($name): \($before // "unknown") -> \($after // "unknown")"
-        end;
-      baseline("Omarchy"; .before.omarchyVersion; .after.omarchyVersion),
-      baseline("Kernel"; .before.kernel; .after.kernel),
-      baseline("Hyprland"; .before.hyprland; .after.hyprland),
-      ""
-    ' "$json"
+    jq -r '.versionLines[]? | "- \(.)"' "$json"
+    echo
     echo "## Changelog"
     echo
     jq -r '.changelog.summary' "$json"
@@ -346,7 +367,7 @@ uh_record() {
   omarchy=$(uh_probe UPDATE_HEALTH_OMARCHY_VERSION omarchy-version || uh_probe UPDATE_HEALTH_OMARCHY_VERSION omarchy version || true)
   kernel=$(uh_probe UPDATE_HEALTH_KERNEL uname -r || true)
   hyprland=$(uh_probe UPDATE_HEALTH_HYPRLAND hyprctl version || true)
-  hyprland=${hyprland%%$'\n'*}
+  hyprland=$(uh_short_hyprland "${hyprland%%$'\n'*}")
   if [[ -z $omarchy ]]; then
     notes=$(jq -n --argjson notes "$notes" '$notes + ["Omarchy version was not available (omarchy-version / omarchy version)."]')
     omarchy=null
@@ -429,6 +450,22 @@ uh_record() {
 
   local package_note="Package lines come from the pacman log. The post-update hook runs after system package upgrades and before omarchy-update-aur-pkgs, so AUR upgrades from this same omarchy update are not in the log yet. Run update-health record after the update finishes to include them, or wait for the next report."
 
+  local first=0 b_o="" b_k="" b_h="" line_o line_k line_h version_lines
+  if [[ $before != null ]]; then
+    b_o=$(jq -r '.omarchyVersion // ""' <<<"$before")
+    b_k=$(jq -r '.kernel // ""' <<<"$before")
+    b_h=$(jq -r '.hyprland // ""' <<<"$before")
+  else
+    first=1
+  fi
+  [[ $omarchy == null ]] && omarchy=""
+  [[ $kernel == null ]] && kernel=""
+  [[ $hyprland == null ]] && hyprland=""
+  line_o=$(uh_format_version Omarchy "$b_o" "$omarchy" "$first" 0)
+  line_k=$(uh_format_version Kernel "$b_k" "$kernel" "$first" 0)
+  line_h=$(uh_format_version Hyprland "$b_h" "$hyprland" "$first" 1)
+  version_lines=$(jq -n --arg o "$line_o" --arg k "$line_k" --arg h "$line_h" '[$o, $k, $h]')
+
   local report
   report=$(jq -n \
     --arg generatedAt "$now" \
@@ -445,6 +482,7 @@ uh_record() {
     --argjson notes "$notes" \
     --argjson changelog "$changelog_json" \
     --arg packageNote "$package_note" \
+    --argjson versionLines "$version_lines" \
     --argjson journalAvailable "$(jq '.available' <<<"$journal_json")" \
     '{
       reportSchema: 1,
@@ -462,6 +500,7 @@ uh_record() {
       packageWindow: $packages.window,
       packageTruncated: $packages.truncated,
       packageNote: $packageNote,
+      versionLines: $versionLines,
       plugins: $plugins,
       failedUnits: $units,
       notes: $notes,
@@ -544,7 +583,7 @@ uh_status() {
   state=$(uh_state_dir)
   if [[ ! -f $state/latest.json ]]; then
     if [[ $json_mode == --json ]]; then
-      jq -n '{ok:0, warn:0, broken:0, status:"unknown", headline:"no report yet", generatedAt:null, reportPath:null, excerpt:"No report yet. The post-update hook writes one, or run: update-health record", hints:[]}'
+      jq -n '{ok:0, warn:0, broken:0, status:"unknown", count:0, tooltip:"Update health: no report yet", versions:[], attention:[], generatedAt:null, reportPath:null, excerpt:"No report yet. The post-update hook writes one, or run: update-health record", hints:[]}'
     else
       echo "no report yet"
     fi
@@ -560,7 +599,18 @@ uh_status() {
           warn: $s.warn,
           broken: $s.broken,
           status: $s.status,
-          headline: "ok \($s.ok)  warn \($s.warn)  broken \($s.broken)",
+          count: (if $s.broken > 0 then $s.broken elif $s.warn > 0 then $s.warn else 0 end),
+          tooltip: "\($s.status): ok \($s.ok), warn \($s.warn), broken \($s.broken)",
+          versions: ($r.versionLines // []),
+          attention: (
+            [ $r.plugins[]? | select(.health == "warn" or .health == "broken")
+              | "\(.health)  \(.id)"
+                + (if (.validationDetail // "") != "" then " — " + .validationDetail
+                   elif (.shellLoadError // "") != "" then " — " + .shellLoadError
+                   else "" end) ]
+            + [ $r.failedUnits[]? | select(.health == "warn" or .health == "broken")
+              | "\(.health)  \(.name)" ]
+          ),
           generatedAt: $r.generatedAt,
           reportPath: $path,
           excerpt: $excerpt,

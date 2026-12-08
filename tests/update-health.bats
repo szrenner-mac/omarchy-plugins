@@ -182,7 +182,7 @@ EOF
   [[ $(jq -r .summary.status "$UPDATE_HEALTH_STATE_DIR/latest.json") == ok ]]
   grep -q '4.0.3-1 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
   grep -q '6.12.1-arch1-1 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
-  grep -q 'Hyprland 0.46.0 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  grep -q '0.46.0 (first report, no baseline)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
   ! grep -q 'unknown ->' "$UPDATE_HEALTH_STATE_DIR/latest.md"
 }
 
@@ -198,6 +198,21 @@ EOF
   [[ $(jq -r .after.omarchyVersion "$UPDATE_HEALTH_STATE_DIR/latest.json") == 4.0.4-1 ]]
   [[ $(jq -r '.packages | map(select(.name == "oldpkg")) | length' "$UPDATE_HEALTH_STATE_DIR/latest.json") == 0 ]]
   [[ $(jq -r '.packages | map(select(.name == "omarchy")) | length' "$UPDATE_HEALTH_STATE_DIR/latest.json") == 1 ]]
+  grep -q 'Omarchy: 4.0.3-1 -> 4.0.4-1' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  grep -q 'Kernel: unchanged (6.12.1-arch1-1)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+  grep -q 'Hyprland: unchanged (0.46.0)' "$UPDATE_HEALTH_STATE_DIR/latest.md"
+}
+
+@test "hyprland version parsing drops the build string" {
+  # shellcheck disable=SC1091
+  source "$REPO_ROOT/plugins/update-health/lib/report.sh"
+  [ "$(uh_short_hyprland 'Hyprland 0.57.2 built from branch main (Date: 2026)')" = "0.57.2" ]
+  [ "$(uh_short_hyprland 'Hyprland 0.46.0')" = "0.46.0" ]
+  [ "$(uh_short_hyprland '0.57.2')" = "0.57.2" ]
+  [ "$(uh_format_version Hyprland 'Hyprland 0.57.2 built from branch main' '0.57.2' 0 1)" = "Hyprland: unchanged (0.57.2)" ]
+  [ "$(uh_format_version Omarchy '4.6.0-1' '4.6.0-1' 0 0)" = "Omarchy: unchanged (4.6.0-1)" ]
+  [ "$(uh_format_version Omarchy '' '4.6.0-1' 1 0)" = "Omarchy: 4.6.0-1 (first report, no baseline)" ]
+  [ "$(uh_format_version Kernel '6.12.1-arch1-1' '6.12.2-arch1-1' 0 0)" = "Kernel: 6.12.1-arch1-1 -> 6.12.2-arch1-1" ]
 }
 
 @test "reports are pruned to the last N" {

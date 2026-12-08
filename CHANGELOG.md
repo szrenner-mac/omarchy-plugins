@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-08
+
+### Changed
+
+- The update-health bar mark is one heartbeat icon, tinted with the theme foreground, warning, or urgent color, plus a count only when something is warn or broken.
+- The report popup scrolls inside the bordered card. A short summary (status, counts, versions, and only the warn and broken items) sits above the full report.
+- Hyprland versions in the report are just the version number. A version that did not change is written as `unchanged (value)`.
+
 ## [0.2.1] - 2026-12-08
 
 ### Fixed
